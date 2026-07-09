@@ -3,11 +3,28 @@ module ElasticGraph
     module SchemaDefinition
       module SchemaElements
         module EnumTypeExtension: ::ElasticGraph::SchemaDefinition::SchemaElements::EnumType
+          class ExternalProtoEnumSource
+            attr_reader proto_enum: untyped
+            attr_reader exclusions: ::Array[::String]
+            attr_reader expected_extras: ::Array[::String]
+            attr_reader name_transform: untyped
+
+            def self.new: (
+              proto_enum: untyped,
+              exclusions: ::Array[::String],
+              expected_extras: ::Array[::String],
+              name_transform: untyped
+            ) -> instance
+          end
+
+          @external_proto_enum_sources: ::Array[ExternalProtoEnumSource]?
           @proto_enum_value_prefix: ::String?
           @proto_zero_value: (::ElasticGraph::SchemaDefinition::SchemaElements::EnumValue & EnumValueExtension)?
           @proto_zero_value_name: ::String?
           @values_by_proto_name: ::Hash[::String, ::ElasticGraph::SchemaDefinition::SchemaElements::EnumValue & EnumValueExtension]?
 
+          def external_proto_enum: (untyped, ?exclusions: ::Array[::String | ::Symbol], ?expected_extras: ::Array[::String | ::Symbol], ?name_transform: untyped) -> void
+          def external_proto_enum_sources: () -> ::Array[ExternalProtoEnumSource]
           def value: (::String) ?{ (::ElasticGraph::SchemaDefinition::SchemaElements::EnumValue & EnumValueExtension) -> void } -> void
           def proto_name: () -> ::String
           def proto_type_reference: (::String package_name) -> ::String
@@ -22,6 +39,9 @@ module ElasticGraph
           def proto_zero_value: () -> (::ElasticGraph::SchemaDefinition::SchemaElements::EnumValue & EnumValueExtension)
           def proto_zero_value_name: () -> ::String
           def values_by_proto_name: () -> ::Hash[::String, ::ElasticGraph::SchemaDefinition::SchemaElements::EnumValue & EnumValueExtension]
+          def proto_enum_value_name: (::String) -> ::String
+          def proto_enum_value_names: () -> ::Array[::String]
+          def enum_value_names_from_source: (ExternalProtoEnumSource) -> ::Array[::String]
         end
       end
     end

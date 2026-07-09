@@ -17,6 +17,34 @@ module ElasticGraph
       module SchemaElements
         # Extends EnumType with proto field type conversion.
         module EnumTypeExtension
+          # Describes an external proto enum registered as the source of this enum's generated values.
+          ExternalProtoEnumSource = ::Data.define(:proto_enum, :exclusions, :expected_extras, :name_transform)
+
+          # Sources this enum's generated proto values from an existing proto enum class.
+          #
+          # @return [void]
+          def external_proto_enum(proto_enum, exclusions: [], expected_extras: [], name_transform: nil)
+            unless proto_enum.respond_to?(:enums)
+              raise Errors::SchemaError, "`external_proto_enum` on `#{name}` must be given a proto enum class with `.enums`, " \
+                "but got: #{proto_enum.inspect}."
+            end
+
+            external_proto_enum_sources << ExternalProtoEnumSource.new(
+              proto_enum: proto_enum,
+              exclusions: exclusions.map(&:to_s),
+              expected_extras: expected_extras.map(&:to_s),
+              name_transform: name_transform
+            )
+            nil
+          end
+
+          # External proto enums registered via {#external_proto_enum}.
+          #
+          # @return [Array<ExternalProtoEnumSource>]
+          def external_proto_enum_sources
+            @external_proto_enum_sources ||= []
+          end
+
           # Defines an enum value and immediately validates its protobuf name.
           #
           # @return [void]
@@ -85,12 +113,29 @@ module ElasticGraph
 
           def render_proto_enum(schema)
             documentation = ProtoDocumentation.comment_lines_for(doc_comment).map { |line| "#{line}\n" }.join
-            values = values_by_name.values
-            value_numbers = schema.enum_value_numbers_for(proto_name, values_by_name.keys)
+            source_value_names = proto_enum_value_names
+            proto_value_names_by_source_name = source_value_names.to_h do |source_name|
+              [source_name, proto_enum_value_name(source_name)]
+            end
+            duplicate_names = proto_value_names_by_source_name.values.tally.select { |_, count| count > 1 }
+            if duplicate_names.any?
+              raise Errors::SchemaError, "Enum `#{name}` maps to duplicate proto enum value names: #{duplicate_names.keys.sort.join(", ")}."
+            end
+
+            if (source_name = proto_value_names_by_source_name.key(proto_zero_value_name))
+              raise Errors::SchemaError, "Enum `#{name}` value `#{source_name}` maps to proto enum value name " \
+                "`#{proto_zero_value_name}`, which conflicts with the generated zero value `#{proto_zero_value_name}`."
+            end
+
+            value_numbers = schema.enum_value_numbers_for(proto_name, source_value_names)
             value_definitions = [proto_zero_value.to_proto(0, proto_enum_value_prefix: proto_enum_value_prefix)]
-            value_definitions.concat(values.map do |raw_value|
-              value = raw_value # : ::ElasticGraph::SchemaDefinition::SchemaElements::EnumValue & EnumValueExtension
-              value.to_proto(value_numbers.fetch(value.name), proto_enum_value_prefix: proto_enum_value_prefix)
+            value_definitions.concat(proto_value_names_by_source_name.map do |source_name, proto_value_name|
+              if (raw_value = values_by_name[source_name])
+                value = raw_value # : ::ElasticGraph::SchemaDefinition::SchemaElements::EnumValue & EnumValueExtension
+                value.to_proto(value_numbers.fetch(source_name), proto_enum_value_prefix: proto_enum_value_prefix)
+              else
+                "  #{proto_value_name} = #{value_numbers.fetch(source_name)};"
+              end
             end)
 
             <<~PROTO.chomp
@@ -118,6 +163,36 @@ module ElasticGraph
 
           def values_by_proto_name
             @values_by_proto_name ||= {}
+          end
+
+          def proto_enum_value_name(value_name)
+            if (raw_value = values_by_name[value_name])
+              value = raw_value # : ::ElasticGraph::SchemaDefinition::SchemaElements::EnumValue & EnumValueExtension
+              value.proto_name(proto_enum_value_prefix)
+            else
+              "#{proto_enum_value_prefix}_#{Support::Casing.to_upper_snake(value_name)}"
+            end
+          end
+
+          def proto_enum_value_names
+            return values_by_name.keys if external_proto_enum_sources.empty?
+
+            values_by_source = external_proto_enum_sources.map { |source| enum_value_names_from_source(source) }
+            canonical_values = values_by_source.first
+            canonical_set = canonical_values.uniq.sort
+            if values_by_source.drop(1).any? { |source_values| source_values.uniq.sort != canonical_set }
+              raise Errors::SchemaError, "External proto enums for `#{name}` produce inconsistent value sets. " \
+                "Ensure each `external_proto_enum` source (with exclusions/expected_extras/name_transform) resolves to the same values."
+            end
+            canonical_values
+          end
+
+          def enum_value_names_from_source(source)
+            name_transform = source.name_transform || :itself.to_proc
+            mapped_values = source.proto_enum.enums.map { |enum_entry| name_transform.call(enum_entry.name.to_s).to_s }
+            (mapped_values - source.exclusions + source.expected_extras).uniq
+          rescue => e
+            raise Errors::SchemaError, "Failed loading external proto enum values for `#{name}` from `#{source.proto_enum}`: #{e.message}"
           end
         end
       end
