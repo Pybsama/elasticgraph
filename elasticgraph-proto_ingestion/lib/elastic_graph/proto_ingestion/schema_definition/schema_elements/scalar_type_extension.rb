@@ -63,7 +63,11 @@ module ElasticGraph
           def initialize_proto_extension
             original_name = type_ref.with_reverted_override.name
             if (proto_options = BUILT_IN_SCALAR_PROTO_OPTIONS_BY_NAME[original_name])
-              protobuf(**proto_options)
+              protobuf(
+                type: proto_options.fetch(:type),
+                import: proto_options[:import],
+                comment: proto_options[:comment]
+              )
             end
 
             yield
