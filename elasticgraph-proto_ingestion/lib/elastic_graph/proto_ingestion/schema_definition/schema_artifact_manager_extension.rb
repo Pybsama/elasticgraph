@@ -6,8 +6,9 @@
 #
 # frozen_string_literal: true
 
+require "elastic_graph/errors"
 require "elastic_graph/proto_ingestion"
-require "yaml"
+require "elastic_graph/proto_ingestion/schema_definition/schema_artifact_extension"
 
 module ElasticGraph
   module ProtoIngestion
@@ -21,23 +22,28 @@ module ElasticGraph
 
         # Overrides the base `artifacts_from_schema_def` method to add proto artifacts.
         def artifacts_from_schema_def
-          load_existing_proto_field_number_mappings
-
           base_artifacts = super
           proto_schema = protobuf_schema_definition_results.proto_schema
           return base_artifacts if proto_schema.empty?
 
           base_artifacts + [
-            new_yaml_artifact(
-              PROTO_FIELD_NUMBERS_FILE,
-              protobuf_schema_definition_results.proto_field_number_mappings,
-              extra_comment_lines: [
-                "This file reserves protobuf field and enum value numbers to keep them stable over time.",
-                "Do not renumber existing entries."
-              ]
-            ),
+            proto_field_numbers_artifact,
             new_raw_artifact(PROTO_SCHEMA_FILE, proto_schema.chomp, comment_prefix: "//")
           ]
+        end
+
+        # Builds the `proto_field_numbers.yaml` artifact. The file is part of the schema definition
+        # rather than a proper schema artifact--it's an input to `schema.proto` generation--so it
+        # lives alongside `path_to_schema` instead of in the schema artifacts directory.
+        def proto_field_numbers_artifact
+          new_yaml_artifact(PROTO_FIELD_NUMBERS_FILE, protobuf_schema_definition_results.proto_field_number_mappings)
+            .with(file_name: proto_field_numbers_path)
+            .extend(SchemaArtifactExtension)
+        end
+
+        def proto_field_numbers_path
+          proto_ingestion_schema_definition_state.proto_field_numbers_path ||
+            raise(Errors::SchemaError, "Cannot dump `#{PROTO_FIELD_NUMBERS_FILE}` without a configured `path_to_schema`.")
         end
 
         # Returns the wrapped {ElasticGraph::SchemaDefinition::Results} narrowed to include this
@@ -47,18 +53,8 @@ module ElasticGraph
           schema_definition_results # : ElasticGraph::SchemaDefinition::Results & ResultsExtension
         end
 
-        def proto_ingestion_state
-          extension_state = protobuf_schema_definition_results.state # : ElasticGraph::SchemaDefinition::State & StateExtension
-          extension_state.proto_ingestion_state
-        end
-
-        # Seeds the schema generator with the field-number mappings from the previously dumped
-        # artifact (if any) so that field numbers remain stable across dumps.
-        def load_existing_proto_field_number_mappings
-          full_path = ::File.join(@schema_artifacts_directory, PROTO_FIELD_NUMBERS_FILE)
-          return unless ::File.exist?(full_path)
-
-          proto_ingestion_state.field_number_mappings = ::YAML.safe_load_file(full_path, aliases: false)
+        def proto_ingestion_schema_definition_state
+          protobuf_schema_definition_results.state # : ElasticGraph::SchemaDefinition::State & StateExtension
         end
       end
     end

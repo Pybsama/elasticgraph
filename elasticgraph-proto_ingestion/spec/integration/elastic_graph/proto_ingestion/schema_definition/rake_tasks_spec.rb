@@ -51,7 +51,7 @@ module ElasticGraph
             expect {
               output = run_rake_with_proto("schema_artifacts:dump")
               expect(output.lines).to include(a_string_including("already up to date", PROTO_SCHEMA_FILE))
-            }.to maintain { read_artifact(PROTO_SCHEMA_FILE) }
+            }.to maintain { read_artifact(PROTO_SCHEMA_FILE) }.and maintain { read_proto_field_numbers }
           end
 
           it "can persist and reuse proto field-number mappings from an artifact file" do
@@ -63,9 +63,14 @@ module ElasticGraph
               end
             EOS
 
-            run_rake_with_proto("schema_artifacts:dump")
+            expect {
+              run_rake_with_proto("schema_artifacts:dump")
+            }.to change { read_proto_field_numbers }
+              .from(nil)
+              .to(a_string_starting_with("# This file is part of your schema definition"))
 
-            expect(read_artifact(PROTO_FIELD_NUMBERS_FILE)).not_to be_nil
+            # The file is maintained alongside the schema definition, not in the schema artifacts directory.
+            expect(read_artifact(PROTO_FIELD_NUMBERS_FILE)).to be_nil
             expect(parsed_proto_field_numbers).to eq({
               "enums" => {},
               "messages" => {
@@ -121,8 +126,13 @@ module ElasticGraph
           File.read(path) if File.exist?(path)
         end
 
+        # The field-numbers file is dumped as a sibling of `path_to_schema` (`schema.rb`, above).
+        def read_proto_field_numbers
+          File.read(PROTO_FIELD_NUMBERS_FILE) if File.exist?(PROTO_FIELD_NUMBERS_FILE)
+        end
+
         def parsed_proto_field_numbers
-          ::YAML.safe_load(read_artifact(PROTO_FIELD_NUMBERS_FILE))
+          ::YAML.safe_load(read_proto_field_numbers)
         end
       end
     end

@@ -72,10 +72,8 @@ ElasticGraph.define_schema do |schema|
 end
 ```
 
-After running `bundle exec rake schema_artifacts:dump`, ElasticGraph will generate:
-
-- `schema.proto`
-- `proto_field_numbers.yaml`
+After running `bundle exec rake schema_artifacts:dump`, ElasticGraph will generate a `schema.proto`
+schema artifact, and will maintain a `proto_field_numbers.yaml` file alongside your schema definition.
 
 ## Schema Definition API
 
@@ -124,11 +122,15 @@ Additionally:
 
 ## Stable Field Numbers
 
-`schema_artifacts:dump` automatically reads and writes `proto_field_numbers.yaml`
-in the schema artifacts directory. Existing numbers stay fixed even if field order
-changes, and new fields get the next available numbers. Field numbers follow protobuf's
-rules: they must be between 1 and 536,870,911, and the protobuf-reserved 19000-19999
-range is never allocated and is rejected in mappings.
+`schema_artifacts:dump` automatically reads and writes `proto_field_numbers.yaml`,
+stored alongside your schema definition (as a sibling of the file `path_to_schema`
+points to). Existing numbers stay fixed even if field order changes, and new fields
+get the next available numbers.
+
+Unlike the schema artifacts--which are safe to delete and regenerate at any time--this
+file is part of your schema definition: it is an input to `schema.proto` generation.
+You must not delete it and regenerate it, or the original number assignments will be
+lost.
 
 The file is safe to hand-edit (e.g. when resolving a merge conflict), but it is strictly
 validated: unknown keys, non-integer numbers, out-of-range numbers, and duplicate numbers

@@ -15,9 +15,33 @@ module ElasticGraph
     module SchemaDefinition
       RSpec.describe SchemaArtifactManagerExtension, :in_temp_dir do
         it "dumps proto artifacts alongside the base artifacts" do
-          artifact_base_names = artifacts_for(define_indexed_type_schema)
+          artifact_base_names = artifact_base_names_for(define_indexed_type_schema)
 
           expect(artifact_base_names).to include(PROTO_SCHEMA_FILE, PROTO_FIELD_NUMBERS_FILE)
+        end
+
+        it "locates `#{PROTO_FIELD_NUMBERS_FILE}` alongside the schema definition since it is an input to schema generation, unlike the proper schema artifacts" do
+          artifacts_by_file_name = artifacts_for(define_indexed_type_schema).to_h do |artifact|
+            [artifact.file_name, artifact]
+          end
+
+          expect(artifacts_by_file_name.keys).to include(
+            ::File.join("config", PROTO_FIELD_NUMBERS_FILE),
+            ::File.join("artifacts", PROTO_SCHEMA_FILE)
+          )
+        end
+
+        it "documents the file's hand-editable input-file semantics instead of the standard `DO NOT EDIT BY HAND` preamble" do
+          artifact = artifacts_for(define_indexed_type_schema).find do |candidate|
+            ::File.basename(candidate.file_name) == PROTO_FIELD_NUMBERS_FILE
+          end
+
+          artifact.dump(::StringIO.new)
+          contents = ::File.read(::File.join("config", PROTO_FIELD_NUMBERS_FILE))
+
+          expect(contents).to start_with("# This file is part of your schema definition")
+          expect(contents).to include("you must NOT delete this file and regenerate it")
+          expect(contents).not_to include("DO NOT EDIT BY HAND")
         end
 
         it "omits proto artifacts when the schema defines no indexed types" do
@@ -35,14 +59,14 @@ module ElasticGraph
             end
           end
 
-          artifact_base_names = artifacts_for(results)
+          artifact_base_names = artifact_base_names_for(results)
 
           expect(artifact_base_names).not_to include(PROTO_SCHEMA_FILE, PROTO_FIELD_NUMBERS_FILE)
         end
 
-        it "seeds proto generation with the field-number mappings from a previously dumped artifact" do
-          ::FileUtils.mkdir_p("artifacts")
-          ::File.write(::File.join("artifacts", PROTO_FIELD_NUMBERS_FILE), <<~YAML)
+        it "seeds proto generation with the previously dumped field-number mappings before an artifact manager is constructed" do
+          ::FileUtils.mkdir_p("config")
+          ::File.write(::File.join("config", PROTO_FIELD_NUMBERS_FILE), <<~YAML)
             messages:
               Widget:
                 fields:
@@ -50,21 +74,20 @@ module ElasticGraph
           YAML
 
           results = define_indexed_type_schema
-          artifacts_for(results)
 
           expect(results.proto_schema).to include("string id = 7;")
         end
 
-        it "seeds proto generation with the enum value numbers from a previously dumped artifact" do
-          ::FileUtils.mkdir_p("artifacts")
-          ::File.write(::File.join("artifacts", PROTO_FIELD_NUMBERS_FILE), <<~YAML)
+        it "seeds proto generation with the previously dumped enum value numbers before an artifact manager is constructed" do
+          ::FileUtils.mkdir_p("config")
+          ::File.write(::File.join("config", PROTO_FIELD_NUMBERS_FILE), <<~YAML)
             enums:
               Status:
                 values:
                   INACTIVE: 5
           YAML
 
-          results = define_proto_schema_results do |s|
+          results = define_proto_schema_results(path_to_schema: ::File.join("config", "schema.rb")) do |s|
             s.enum_type "Status" do |t|
               t.values "ACTIVE", "INACTIVE"
             end
@@ -75,13 +98,25 @@ module ElasticGraph
               t.index "widgets"
             end
           end
-          artifacts_for(results)
 
           expect(results.proto_schema).to include("STATUS_ACTIVE = 1;", "STATUS_INACTIVE = 5;")
         end
 
+        it "raises a clear error when dumping proto artifacts without a configured `path_to_schema`" do
+          results = define_proto_schema_results do |s|
+            s.object_type "Widget" do |t|
+              t.field "id", "ID"
+              t.index "widgets"
+            end
+          end
+
+          expect {
+            artifacts_for(results)
+          }.to raise_error Errors::SchemaError, a_string_including("without a configured `path_to_schema`")
+        end
+
         def define_indexed_type_schema
-          define_proto_schema_results do |s|
+          define_proto_schema_results(path_to_schema: ::File.join("config", "schema.rb")) do |s|
             s.object_type "Widget" do |t|
               t.field "id", "ID"
               t.index "widgets"
@@ -96,7 +131,11 @@ module ElasticGraph
             output: ::StringIO.new
           )
 
-          manager.send(:artifacts_from_schema_def).map { |artifact| ::File.basename(artifact.file_name) }
+          manager.send(:artifacts_from_schema_def)
+        end
+
+        def artifact_base_names_for(results)
+          artifacts_for(results).map { |artifact| ::File.basename(artifact.file_name) }
         end
       end
     end
